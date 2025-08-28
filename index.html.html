@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Processador de Arquivos XML</title>
+    <style>
+        body {
+            background-color: #0a192f;
+            color: #ccd6f6;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background-color: #112240;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        h1 {
+            color: #64ffda;
+            text-align: center;
+        }
+        .upload-area {
+            border: 2px dashed #64ffda;
+            border-radius: 4px;
+            padding: 40px;
+            text-align: center;
+            margin-bottom: 20px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+        .upload-area:hover {
+            background-color: rgba(100, 255, 218, 0.1);
+        }
+        .upload-area p {
+            margin: 0;
+            font-size: 18px;
+        }
+        #file-input {
+            display: none;
+        }
+        .btn {
+            background-color: #64ffda;
+            color: #0a192f;
+            border: none;
+            padding: 12px 24px;
+            font-size: 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            display: block;
+            margin: 20px auto;
+            font-weight: bold;
+            transition: background-color 0.3s;
+            text-decoration: none;
+            text-align: center;
+        }
+        .btn:hover {
+            background-color: #4cdcca;
+        }
+        .btn:disabled {
+            background-color: #45b7a0;
+            cursor: not-allowed;
+        }
+        #result {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #112240;
+            border-radius: 4px;
+            border: 1px solid #64ffda;
+            display: none;
+        }
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background-color: #112240;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 20px 0;
+            display: none;
+        }
+        .progress-bar-fill {
+            height: 100%;
+            background-color: #64ffda;
+            width: 0%;
+            transition: width 0.3s;
+        }
+        .file-list {
+            max-height: 200px;
+            overflow-y: auto;
+            margin: 10px 0;
+            padding: 10px;
+            background-color: #0a192f;
+            border-radius: 4px;
+        }
+        .file-item {
+            padding: 5px 0;
+            border-bottom: 1px solid #112240;
+        }
+        .file-item:last-child {
+            border-bottom: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Processador de Arquivos XML</h1>
+        <div class="upload-area" id="upload-area">
+            <p>Arraste e solte um arquivo ZIP aqui ou clique para selecionar</p>
+            <input type="file" id="file-input" accept=".zip">
+        </div>
+        <button class="btn" id="process-btn" disabled>Processar Arquivos</button>
+        <div class="progress-bar" id="progress-bar">
+            <div class="progress-bar-fill" id="progress-bar-fill"></div>
+        </div>
+        <div id="result"></div>
+        <button id="download-btn" class="btn" style="display: none;">Baixar Arquivos Organizados</button>
+    </div>
+
+    <script>
+        const uploadArea = document.getElementById('upload-area');
+        const fileInput = document.getElementById('file-input');
+        const processBtn = document.getElementById('process-btn');
+        const progressBar = document.getElementById('progress-bar');
+        const progressBarFill = document.getElementById('progress-bar-fill');
+        const resultDiv = document.getElementById('result');
+        const downloadBtn = document.getElementById('download-btn');
+
+        let zipFile = null;
+        let zipContent = null;
+        let repeatedCnpjs = {};
+        let cnpjFiles = {};
+
+        // Event listeners for drag and drop
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.style.backgroundColor = 'rgba(100, 255, 218, 0.2)';
+        });
+
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.style.backgroundColor = '';
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.style.backgroundColor = '';
+            if (e.dataTransfer.files.length) {
+                handleFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        // Event listener for file input
+        uploadArea.addEventListener('click', () => {
+            fileInput.click();
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length) {
+                handleFile(e.target.files[0]);
+            }
+        });
+
+        // Handle file selection
+        function handleFile(file) {
+            if (file.type !== 'application/zip' && !file.name.endsWith('.zip')) {
+                alert('Por favor, selecione um arquivo ZIP.');
+                return;
+            }
+            
+            zipFile = file;
+            processBtn.disabled = false;
+            uploadArea.querySelector('p').textContent = `Arquivo selecionado: ${file.name}`;
+        }
+
+        // Process files when button is clicked
+        processBtn.addEventListener('click', processFiles);
+
+        async function processFiles() {
+            if (!zipFile) return;
+
+            processBtn.disabled = true;
+            progressBar.style.display = 'block';
+            resultDiv.style.display = 'none';
+            downloadBtn.style.display = 'none';
+            progressBarFill.style.width = '0%';
+
+            try {
+                // Use JSZip library to handle ZIP files
+                const JSZip = window.JSZip;
+                if (!JSZip) {
+                    throw new Error('Biblioteca JSZip não encontrada.');
+                }
+
+                // Load the ZIP file
+                const zip = new JSZip();
+                zipContent = await zip.loadAsync(zipFile);
+                
+                // Get list of XML files
+                const xmlFiles = [];
+                zip.forEach((relativePath, file) => {
+                    if (file.name.endsWith('.xml')) {
+                        xmlFiles.push(file);
+                    }
+                });
+
+                if (xmlFiles.length === 0) {
+                    throw new Error('Nenhum arquivo XML encontrado no ZIP.');
+                }
+
+                // Process files
+                const cnpjCount = {};
+                cnpjFiles = {};
+                let processedFiles = 0;
+                
+                for (let i = 0; i < xmlFiles.length; i++) {
+                    const file = xmlFiles[i];
+                    try {
+                        const content = await file.async('text');
+                        const parser = new DOMParser();
+                        const xmlDoc = parser.parseFromString(content, 'text/xml');
+                        
+                        // Find CNPJ in the XML
+                        const destElements = xmlDoc.getElementsByTagName('dest');
+                        let cnpjFound = null;
+                        
+                        for (let dest of destElements) {
+                            const cnpjElements = dest.getElementsByTagName('CNPJ');
+                            if (cnpjElements.length > 0 && cnpjElements[0].textContent) {
+                                cnpjFound = cnpjElements[0].textContent;
+                                break;
+                            }
+                        }
+                        
+                        // Update counts if CNPJ found
+                        if (cnpjFound) {
+                            if (!cnpjCount[cnpjFound]) {
+                                cnpjCount[cnpjFound] = 0;
+                                cnpjFiles[cnpjFound] = [];
+                            }
+                            cnpjCount[cnpjFound]++;
+                            cnpjFiles[cnpjFound].push(file.name);
+                        }
+                        
+                        processedFiles++;
+                        // Update progress bar
+                        const progress = Math.round((processedFiles / xmlFiles.length) * 100);
+                        progressBarFill.style.width = `${progress}%`;
+                    } catch (error) {
+                        console.error(`Erro ao processar o arquivo ${file.name}:`, error);
+                    }
+                }
+
+                // Identify repeated CNPJs
+                repeatedCnpjs = {};
+                for (const [cnpj, count] of Object.entries(cnpjCount)) {
+                    if (count > 1) {
+                        repeatedCnpjs[cnpj] = count;
+                    }
+                }
+
+                // Display results
+                displayResults(repeatedCnpjs, cnpjFiles);
+            } catch (error) {
+                resultDiv.innerHTML = `<p style="color: #ff6b6b;">Erro: ${error.message}</p>`;
+                resultDiv.style.display = 'block';
+                processBtn.disabled = false;
+                progressBar.style.display = 'none';
+            }
+        }
+
+        function displayResults(repeatedCnpjs, cnpjFiles) {
+            progressBar.style.display = 'none';
+            
+            if (Object.keys(repeatedCnpjs).length === 0) {
+                resultDiv.innerHTML = '<p>Nenhum CNPJ repetido encontrado.</p>';
+                resultDiv.style.display = 'block';
+                processBtn.disabled = false;
+                return;
+            }
+
+            let resultHTML = '<h2>CNPJs Repetidos Encontrados:</h2>';
+            resultHTML += `<p>Total de CNPJs repetidos: ${Object.keys(repeatedCnpjs).length}</p>`;
+            
+            for (const [cnpj, count] of Object.entries(repeatedCnpjs)) {
+                resultHTML += `<div class="file-item">`;
+                resultHTML += `<strong>CNPJ: ${cnpj}</strong> - Aparece ${count} vezes`;
+                resultHTML += `<div class="file-list">`;
+                cnpjFiles[cnpj].forEach(filename => {
+                    resultHTML += `<div>${filename}</div>`;
+                });
+                resultHTML += `</div></div>`;
+            }
+            
+            resultDiv.innerHTML = resultHTML;
+            resultDiv.style.display = 'block';
+            processBtn.disabled = false;
+            downloadBtn.style.display = 'block';
+        }
+
+        // Handle download button click
+        downloadBtn.addEventListener('click', downloadOrganizedFiles);
+
+        async function downloadOrganizedFiles() {
+            if (!zipContent) return;
+
+            try {
+                // Create a new ZIP for organized files
+                const JSZip = window.JSZip;
+                const organizedZip = new JSZip();
+                const groupFolder = organizedZip.folder("group");
+
+                // Add files to organized ZIP
+                for (const [cnpj, files] of Object.entries(cnpjFiles)) {
+                    // Only include folders for repeated CNPJs
+                    if (repeatedCnpjs[cnpj]) {
+                        const cnpjFolder = groupFolder.folder(cnpj);
+                        for (const filename of files) {
+                            // Get file from original ZIP
+                            const file = zipContent.file(filename);
+                            if (file) {
+                                // Add file to new ZIP
+                                const content = await file.async('blob');
+                                cnpjFolder.file(filename, content);
+                            }
+                        }
+                    }
+                }
+
+                // Generate and download the organized ZIP
+                const blob = await organizedZip.generateAsync({type: 'blob'});
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'arquivos_organizados.zip';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            } catch (error) {
+                console.error('Erro ao criar arquivo ZIP organizado:', error);
+                alert('Erro ao criar arquivo ZIP organizado.');
+            }
+        }
+    </script>
+    
+    <!-- Include JSZip library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</body>
+</html>
